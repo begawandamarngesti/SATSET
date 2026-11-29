@@ -1,16 +1,16 @@
-const {db,isAdmin}=require('./_lib');
+const {db,isAdmin,getStore,pfx}=require('./_lib');
 const {syncOrder}=require('./_sheet');
-const T=['clusters','products'],OF='id,created_at,name,phone,items,status,prodi,gugus';
+const T=['clusters','products'],OF='id,created_at,name,phone,items,status,prodi,gugus,store';
 const IMG='product_images'; // ganti kalau nama tabel foto lu beda
 
 /* data edit pesanan, stok, centang distribusi, dan supply monitor (dipakai bersama) disimpan di tabel settings: key eo:/stk:/dst:/sup: */
-async function getState(){
+async function getState(P){
  const out={eo:{},stk:{},dst:{},sup:{}};
  for(const p of ['eo','stk','dst','sup']){
   for(let f=0;;f+=1000){
-   const r=await db.from('settings').select('key,value').like('key',p+':%').range(f,f+999);
+   const r=await db.from('settings').select('key,value').like('key',P+p+':%').range(f,f+999);
    const d=r.data||[];
-   d.forEach(x=>{try{out[p][x.key.slice(p.length+1)]=typeof x.value==='string'?JSON.parse(x.value):x.value}catch(e){}});
+   d.forEach(x=>{try{out[p][x.key.slice(P.length+p.length+1)]=typeof x.value==='string'?JSON.parse(x.value):x.value}catch(e){}});
    if(d.length<1000)break;
   }
  }
@@ -18,11 +18,11 @@ async function getState(){
 }
 
 /* rekap per produk & varian (pesanan batal tidak dihitung) */
-async function getRecap(status){
+async function getRecap(status,st){
  const sts=status==='lunas'?['lunas']:['menunggu','lunas'];
  let os=[];
  for(let f=0;;f+=1000){
-  const r=await db.from('orders').select('id,items').in('status',sts).order('id').range(f,f+999);
+  const r=await db.from('orders').select('id,items').in('status',sts).eq('store',st).order('id').range(f,f+999);
   const d=r.data||[];os=os.concat(d);if(d.length<1000)break;
  }
  const [p,v]=await Promise.all([db.from('products').select('id,name'),db.from('variants').select('id,product_id,model,size,color,price')]);
@@ -44,21 +44,23 @@ async function getRecap(status){
 
 module.exports=async(req,res)=>{
  if(!isAdmin(req))return res.status(401).json({error:'Password salah'});
+ const st=getStore(req),P=pfx(st);
  if(req.method==='GET'){
   const w=req.query.w;
-  if(w==='state')return res.json(await getState());
-  if(w==='recap')return res.json(await getRecap(req.query.status));
+  if(w==='state')return res.json(await getState(P));
+  if(w==='recap')return res.json(await getRecap(req.query.status,st));
   if(w==='orders'){
-   let q=db.from('orders').select(OF+',total,sheet_ok').order('id',{ascending:false}).limit(40);
+   let q=db.from('orders').select(OF+',total,sheet_ok').eq('store',st).order('id',{ascending:false}).limit(40);
    if(req.query.status)q=q.eq('status',req.query.status);
    if(req.query.before)q=q.lt('id',+req.query.before);
-   const cnt=req.query.before?null:await Promise.all(['menunggu','lunas','batal'].map(s=>db.from('orders').select('id',{count:'exact',head:true}).eq('status',s)));
+   const cnt=req.query.before?null:await Promise.all(['menunggu','lunas','batal'].map(s=>db.from('orders').select('id',{count:'exact',head:true}).eq('store',st).eq('status',s)));
    const o=await q;
    return res.json({orders:o.data||[],counts:cnt&&{menunggu:cnt[0].count,lunas:cnt[1].count,batal:cnt[2].count}});
   }
   if(w==='proof'){const o=await db.from('orders').select('proof').eq('id',+req.query.id).single();return res.json({proof:o.data&&o.data.proof})}
-  const [c,p,v,s,im]=await Promise.all([db.from('clusters').select('*').order('sort'),db.from('products').select('id,cluster_id,name,description,active,image_v,size_v').order('id'),db.from('variants').select('*').order('id'),db.from('settings').select('key,value').in('key',['wa_link','qris_v']),db.from(IMG).select('id,product_id,pos').order('pos').order('id')]);
-  return res.json({clusters:c.data||[],products:p.data||[],variants:v.data||[],images:im.data||[],settings:Object.fromEntries((s.data||[]).map(x=>[x.key,x.value]))});
+  const [c,p,v,s,im]=await Promise.all([db.from('clusters').select('*').eq('store',st).order('sort'),db.from('products').select('id,cluster_id,name,description,active,image_v,size_v').eq('store',st).order('id'),db.from('variants').select('*').order('id'),db.from('settings').select('key,value').in('key',[P+'wa_link',P+'qris_v']),db.from(IMG).select('id,product_id,pos').order('pos').order('id')]);
+  const ids=new Set((p.data||[]).map(x=>x.id));
+  return res.json({clusters:c.data||[],products:p.data||[],variants:(v.data||[]).filter(x=>ids.has(x.product_id)),images:(im.data||[]).filter(x=>ids.has(x.product_id)),settings:Object.fromEntries((s.data||[]).map(x=>[x.key.slice(P.length),x.value]))});
  }
  const {a,t,row,id,rows,del,product_id}=req.body||{};
  if(a==='state_set'||a==='state_bulk'){
@@ -66,20 +68,20 @@ module.exports=async(req,res)=>{
   const ups=[],dels=[];
   for(const x of list){
    if(!K.includes(x.kind)||typeof x.k!=='string'||!x.k||x.k.length>180)return res.status(400).json({error:'Data tidak valid'});
-   const key=x.kind+':'+x.k;
+   const key=P+x.kind+':'+x.k;
    if(x.v==null)dels.push(key);else ups.push({key,value:JSON.stringify(x.v)});
   }
   if(dels.length){const r=await db.from('settings').delete().in('key',dels);if(r.error)return res.status(400).json({error:r.error.message})}
   if(ups.length){const r=await db.from('settings').upsert(ups);if(r.error)return res.status(400).json({error:r.error.message})}
   return res.json({ok:true});
  }
- if(a==='save'&&T.includes(t)){const r=await db.from(t).upsert(row).select('id').single();return r.error?res.status(400).json({error:r.error.message}):res.json(r.data)}
- if(a==='del'&&T.includes(t)){await db.from(t).delete().eq('id',id);return res.json({ok:true})}
+ if(a==='save'&&T.includes(t)){const r=await db.from(t).upsert({...row,store:st}).select('id').single();return r.error?res.status(400).json({error:r.error.message}):res.json(r.data)}
+ if(a==='del'&&T.includes(t)){await db.from(t).delete().eq('id',id).eq('store',st);return res.json({ok:true})}
  if(a==='settings'){
   const wa=String(req.body.wa_link||'').trim();
   if(wa&&!/^https:\/\//.test(wa))return res.status(400).json({error:'Link grup harus diawali https://'});
-  const rs=[{key:'wa_link',value:wa}];
-  if(req.body.qris){if(!/^data:image\//.test(req.body.qris))return res.status(400).json({error:'File QRIS tidak valid'});rs.push({key:'qris',value:req.body.qris},{key:'qris_v',value:String(Date.now())})}
+  const rs=[{key:P+'wa_link',value:wa}];
+  if(req.body.qris){if(!/^data:image\//.test(req.body.qris))return res.status(400).json({error:'File QRIS tidak valid'});rs.push({key:P+'qris',value:req.body.qris},{key:P+'qris_v',value:String(Date.now())})}
   const r=await db.from('settings').upsert(rs);
   return r.error?res.status(400).json({error:r.error.message}):res.json({ok:true});
  }
@@ -121,7 +123,7 @@ module.exports=async(req,res)=>{
  if(a==='paid'||a==='cancel'){
   // klaim atomik: hanya satu request yang bisa mengubah status
   const lunas=a==='paid';
-  let q=db.from('orders').update({status:lunas?'lunas':'batal'}).eq('id',id);
+  let q=db.from('orders').update({status:lunas?'lunas':'batal'}).eq('id',id).eq('store',st);
   q=lunas?q.eq('status','menunggu'):q.in('status',['menunggu','lunas']);
   const {data:o}=await q.select(OF).single();
   if(!o)return res.json({ok:true});
@@ -131,10 +133,10 @@ module.exports=async(req,res)=>{
   return res.json({ok:true,sheet,err});
  }
  if(a==='resync'){
-  const {data:os}=await db.from('orders').select(OF).eq('sheet_ok',false).order('id').limit(10);
+  const {data:os}=await db.from('orders').select(OF).eq('sheet_ok',false).eq('store',st).order('id').limit(10);
   let ok=0,fail=0,err='';
   for(const o of os||[]){try{await syncOrder(o);await db.from('orders').update({sheet_ok:true}).eq('id',o.id);ok++}catch(e){fail++;err=String(e.message||e).slice(0,300)}}
-  const {count}=await db.from('orders').select('id',{count:'exact',head:true}).eq('sheet_ok',false);
+  const {count}=await db.from('orders').select('id',{count:'exact',head:true}).eq('sheet_ok',false).eq('store',st);
   return res.json({ok,fail,left:count||0,err});
  }
  res.status(400).json({error:'Aksi tidak dikenal'});

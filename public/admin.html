@@ -22,11 +22,18 @@ img{max-width:110px;border-radius:6px;display:block}.sticky{position:sticky;bott
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script>
+let STORE='satset';try{if(localStorage.getItem('store')==='katresnan')STORE='katresnan'}catch(e){}
+const NAME=STORE==='katresnan'?'KATRESNAN':'SATSET',LK=STORE==='katresnan'?'kat_':'satset_',ACC=STORE==='katresnan'?'#be185d':'#1b4fa8';
+document.title='Admin '+NAME;
+if(STORE==='katresnan'){const z=document.createElement('style');z.textContent='button{background:#be185d}button.g{background:#888}button.r{background:#d33}button:disabled{background:#bbb}.rt th{background:#be185d}.bx label.on{border-color:#be185d;background:#fdeaf3}.tg{background:#fdeaf3}';document.head.appendChild(z)}
+function setMode(m){try{localStorage.setItem('store',m)}catch(e){}location.reload()}
+const modeBar=()=>`<div class=c style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-left:6px solid ${ACC}"><b>Mode toko:</b><button class="${STORE==='satset'?'':'g'}" style="${STORE==='satset'?'background:#1b4fa8':''}" onclick="setMode('satset')">SATSET</button><button class="${STORE==='katresnan'?'':'g'}" onclick="setMode('katresnan')">KATRESNAN</button><span class=sm>Sedang mengelola: <b>${NAME}</b></span></div>`;
 let K=sessionStorage.k||'',S={clusters:[],products:[],variants:[],settings:{}},O=null,NQ=null,E=null,tab='p',busy=false;
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),rp=n=>'Rp'+(+n||0).toLocaleString('id-ID');
 const img=(f,w,ql)=>new Promise(r=>{const i=new Image();i.onload=()=>{const k=Math.min(1,w/i.width),c=document.createElement('canvas');c.width=i.width*k;c.height=i.height*k;c.getContext('2d').drawImage(i,0,0,c.width,c.height);r(c.toDataURL('image/jpeg',ql||.7))};i.src=URL.createObjectURL(f)});
 async function api(b,qs){
- const r=await fetch('/api/admin'+(qs||''),{method:b?'POST':'GET',headers:{Authorization:'Bearer '+K,'Content-Type':'application/json'},body:b&&JSON.stringify(b)});
+ qs=(qs||'?')+(qs&&qs.length>1?'&':'')+'store='+STORE;if(b)b={...b,store:STORE};
+ const r=await fetch('/api/admin'+qs,{method:b?'POST':'GET',headers:{Authorization:'Bearer '+K,'Content-Type':'application/json'},body:b&&JSON.stringify(b)});
  const j=await r.json();
  if(r.status===401){K=prompt('Password admin')||'';sessionStorage.k=K;return api(b,qs)}
  if(!r.ok)alert(j.error);return j;
@@ -41,7 +48,7 @@ async function loadOrders(more){
 function setSt(s){O.st=s;loadOrders()}
 function go(t){tab=t;E=null;ED=null;if(t==='o'){$('#app').innerHTML='Memuat pesanan...';loadOrders()}else if(t==='r'||t==='d'||t==='m')loadRecap();else render()}
 function render(){
- $('#app').innerHTML=`<button onclick="go('p')">Produk</button><button onclick="go('o')">Pesanan</button><button onclick="go('r')">Rekap</button><button style="background:#16a34a" onclick="go('d')">Distribusi Barang</button><button style="background:#0d9488" onclick="go('m')">Supply Monitor</button><button class=g onclick="go('s')">Pengaturan</button>`+(tab==='o'?orders():tab==='s'?settings():tab==='r'?recapView():tab==='d'?distView():tab==='m'?supView():E?editor():list());if(tab==='d')applyDF();if(tab==='r')applyRF();if(tab==='m'){supSum();supFilter()}
+ $('#app').innerHTML=modeBar()+`<button onclick="go('p')">Produk</button><button onclick="go('o')">Pesanan</button><button onclick="go('r')">Rekap</button><button style="background:#16a34a" onclick="go('d')">Distribusi Barang</button><button style="background:#0d9488" onclick="go('m')">Supply Monitor</button><button class=g onclick="go('s')">Pengaturan</button>`+(tab==='o'?orders():tab==='s'?settings():tab==='r'?recapView():tab==='d'?distView():tab==='m'?supView():E?editor():list());if(tab==='d')applyDF();if(tab==='r')applyRF();if(tab==='m'){supSum();supFilter()}
 }
 /* ---------- produk ---------- */
 function list(){
@@ -124,7 +131,7 @@ async function cancelO(id){if(!confirm('Batalkan pesanan ini? Stok dikembalikan.
 async function resync(){const r=await api({a:'resync'});alert(r.ok+' pesanan tersinkron, '+r.fail+' gagal, sisa '+r.left+(r.left?' (klik lagi).':'.')+(r.err?'\n\nPenyebab gagal: '+r.err:''));loadOrders()}
 /* ---------- pengaturan ---------- */
 function settings(){
- const q=NQ||(S.settings.qris_v?'/api/img?k=qris&v='+S.settings.qris_v:'');
+ const q=NQ||(S.settings.qris_v?'/api/img?k=qris&s='+STORE+'&v='+S.settings.qris_v:'');
  return `<div class=c><b>Link grup WhatsApp</b><div class=sm>Pembeli diarahkan ke sini setelah pesanan berhasil.</div><input id=wa style="width:95%" placeholder="https://chat.whatsapp.com/xxxx" value="${esc(S.settings.wa_link)}"></div>
 <div class=c><b>Gambar QRIS</b>${q?`<img src="${esc(q)}" style="max-width:220px;margin:6px 0">`:'<div class=sm>Belum ada.</div>'}<input type=file accept=image/* onchange=picQ(this)></div><button id=ss onclick=saveSet()>Simpan pengaturan</button>`;
 }
@@ -134,8 +141,8 @@ async function saveSet(){const b=$('#ss');b.disabled=true;b.textContent='Menyimp
 let R=null,RO=null,ED=null,RS='';const LBL={model:'Model',size:'Ukuran',color:'Warna'};
 /* edit pesanan & stok disimpan di browser ini (localStorage) */
 let DBG='',EO={},STK={},DST={},SUP={},SYNC=false,SSYNC=false,LOC={eo:{},stk:{},dst:{},sup:{}};const PT={};
-try{LOC.eo=JSON.parse(localStorage.satset_eo||'{}');LOC.stk=JSON.parse(localStorage.satset_stk||'{}');LOC.dst=JSON.parse(localStorage.satset_dst||'{}');LOC.sup=JSON.parse(localStorage.satset_sup||'{}')}catch(e){}
-const svLocal=()=>{try{localStorage.satset_eo=JSON.stringify(EO);localStorage.satset_stk=JSON.stringify(STK);localStorage.satset_dst=JSON.stringify(DST);localStorage.satset_sup=JSON.stringify(SUP)}catch(e){}};
+try{LOC.eo=JSON.parse(localStorage[LK+'eo']||'{}');LOC.stk=JSON.parse(localStorage[LK+'stk']||'{}');LOC.dst=JSON.parse(localStorage[LK+'dst']||'{}');LOC.sup=JSON.parse(localStorage[LK+'sup']||'{}')}catch(e){}
+const svLocal=()=>{try{localStorage[LK+'eo']=JSON.stringify(EO);localStorage[LK+'stk']=JSON.stringify(STK);localStorage[LK+'dst']=JSON.stringify(DST);localStorage[LK+'sup']=JSON.stringify(SUP)}catch(e){}};
 const sbar=()=>SYNC?'<div class=c style="background:#dcfce7;border:2px solid #16a34a"><b style="color:#166534">✅ MODE SERVER (v4): edit, stok, dan centang tersimpan di server dan terlihat di semua laptop.</b></div>':'<div class=c style="background:#fee2e2;border:2px solid #dc2626"><b style="color:#b91c1c">⚠ MODE BROWSER SAJA: data cuma tersimpan di laptop ini dan TIDAK terlihat di laptop lain.</b><div class=sm style="color:#7f1d1d">Penyebab: file api/admin.js di server belum versi baru (belum ada w=state). Ganti api/admin.js dengan admin.js terbaru, tunggu deploy Vercel selesai, lalu hard refresh.</div><div class=sm style="color:#7f1d1d;margin-top:4px">Respon server untuk w=state: <code>'+esc(DBG)+'</code></div></div>';
 const hasLoc=()=>SYNC&&Object.values(LOC).some(o=>Object.keys(o).length);
 /* data edit/stok/distribusi/supply disimpan di server (tabel settings) supaya dipakai bersama; kalau API belum ditambah, otomatis pakai browser saja */
@@ -159,7 +166,7 @@ async function migrate(){
  if(!it.length)return;
  if(!confirm('Kirim '+it.length+' data dari browser ini ke server? Data di server dengan kunci yang sama akan tertimpa.'))return;
  for(let i=0;i<it.length;i+=100){const r=await api({a:'state_bulk',items:it.slice(i,i+100)});if(!r||!r.ok)return}
- try{localStorage.removeItem('satset_eo');localStorage.removeItem('satset_stk');localStorage.removeItem('satset_dst');localStorage.removeItem('satset_sup')}catch(e){}
+ try{localStorage.removeItem(LK+'eo');localStorage.removeItem(LK+'stk');localStorage.removeItem(LK+'dst');localStorage.removeItem(LK+'sup')}catch(e){}
  LOC={eo:{},stk:{},dst:{},sup:{}};await loadRecap();alert('Data terkirim ke server.');
 }
 const tot=it=>it.reduce((s,i)=>s+(+i.qty||0)*(+i.price||0),0);
@@ -369,7 +376,7 @@ function dlr(){
 function dlCSV(){
  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"',rows=[['Nama','Prodi','Gugus','WA','Tanggal','Barang','Jumlah','Harga','Subtotal']];
  picked().forEach(o=>o.items.forEach(i=>rows.push([o.name,o.prodi,o.gugus,o.phone,day(o),i.name,i.qty,i.price||'',(i.price||0)*i.qty])));
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='rekap-admin-satset.csv';a.click();
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='rekap-admin-'+NAME.toLowerCase()+'.csv';a.click();
 }
 function dlPDF(){
  if(!(window.jspdf&&window.jspdf.jsPDF))return alert('Library PDF belum termuat. Cek koneksi internet lalu muat ulang halaman.');
@@ -379,10 +386,10 @@ function dlPDF(){
  const qA=sm(os,o=>sm(o.items,i=>+i.qty||0)),qB=sm(bl,e=>e[1].q),rA=sm(os,o=>+o.total||0),rB=sm(bl,e=>e[1].r);
  const ok=(a,b)=>a===b?'SESUAI':'SELISIH '+Math.abs(a-b).toLocaleString('id-ID');
  const per=(X.d1||X.d2)?(X.d1||'...')+' s/d '+(X.d2||'...'):'Semua tanggal';
- const doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'}),M=36,W=doc.internal.pageSize.getWidth(),PH=doc.internal.pageSize.getHeight(),BLUE=[27,79,168];
+ const doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'}),M=36,W=doc.internal.pageSize.getWidth(),PH=doc.internal.pageSize.getHeight(),BLUE=STORE==='katresnan'?[190,24,93]:[27,79,168];
  const H=(t,y)=>{doc.setFont('helvetica','bold');doc.setFontSize(13);doc.setTextColor(...BLUE);doc.text(t,M,y);doc.setTextColor(0)};
  let y=48;
- doc.setFont('helvetica','bold');doc.setFontSize(17);doc.setTextColor(...BLUE);doc.text('Rekap Admin SATSET',M,y);y+=16;
+ doc.setFont('helvetica','bold');doc.setFontSize(17);doc.setTextColor(...BLUE);doc.text('Rekap Admin '+NAME,M,y);y+=16;
  doc.setFont('helvetica','normal');doc.setFontSize(10);doc.setTextColor(0);
  doc.text(os.length+' pembeli | '+per+' | '+new Date().toLocaleString('id-ID'),M,y);y+=26;
  H('A. Pesanan per Pembeli',y);y+=12;
@@ -412,7 +419,7 @@ function dlPDF(){
   head:[['Cek','A. Per pembeli','B. Per barang','Hasil']],
   body:[['Total unit',String(qA),String(qB),ok(qA,qB)],['Total rupiah',rp(rA),rp(rB),ok(rA,rB)]],
   didParseCell:d=>{if(d.section==='body'&&d.column.index===3){d.cell.styles.fontStyle='bold';d.cell.styles.textColor=d.cell.raw==='SESUAI'?[17,138,62]:[221,51,51]}}});
- doc.save('rekap-admin-satset.pdf');
+ doc.save('rekap-admin-'+NAME.toLowerCase()+'.pdf');
 }
 /* ---------- pilihan rekap: admin / pembeli ---------- */
 function openPick(){
@@ -431,13 +438,13 @@ async function pbCSV(){
  const L=await pbData();
  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"',rows=[['Nama','Prodi','Gugus','Barang','Jumlah','Harga']];
  L.forEach(o=>o.items.forEach(i=>rows.push([o.name,o.prodi,o.gugus,i.name,i.qty,i.price||''])));
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='rekap-pembeli-satset.csv';a.click();
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));a.download='rekap-pembeli-'+NAME.toLowerCase()+'.csv';a.click();
 }
 async function pbPDF(){
  if(!(window.jspdf&&window.jspdf.jsPDF))return alert('Library PDF belum termuat. Cek koneksi internet lalu muat ulang halaman.');
- const L=await pbData(),doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'}),M=36,W=doc.internal.pageSize.getWidth(),PH=doc.internal.pageSize.getHeight(),BLUE=[27,79,168];
+ const L=await pbData(),doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'}),M=36,W=doc.internal.pageSize.getWidth(),PH=doc.internal.pageSize.getHeight(),BLUE=STORE==='katresnan'?[190,24,93]:[27,79,168];
  let y=48;
- doc.setFont('helvetica','bold');doc.setFontSize(17);doc.setTextColor(...BLUE);doc.text('Rekap Pembeli SATSET',M,y);y+=26;
+ doc.setFont('helvetica','bold');doc.setFontSize(17);doc.setTextColor(...BLUE);doc.text('Rekap Pembeli '+NAME,M,y);y+=26;
  L.forEach(o=>{
   const info=doc.splitTextToSize(String(o.name)+(o.prodi?' | '+o.prodi:'')+(o.gugus?' / '+o.gugus:''),W-2*M);
   if(y+info.length*12+60>PH-40){doc.addPage();y=48}
@@ -448,7 +455,7 @@ async function pbPDF(){
    body:o.items.map(i=>{const h=+i.price||0;return [String(i.name),String(+i.qty||0),h?rp(h):'-']})});
   y=doc.lastAutoTable.finalY+16;
  });
- doc.save('rekap-pembeli-satset.pdf');
+ doc.save('rekap-pembeli-'+NAME.toLowerCase()+'.pdf');
 }
 load();
 </script>
